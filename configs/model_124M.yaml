@@ -1,0 +1,15 @@
+# GPT 124M Model Configuration
+
+model:
+  name: "gpt_124M"
+  n_layer: 11
+  n_head: 12
+  n_embd: 768
+  vocab_size: 50257
+  block_size: 1024
+  bias: false
+  dropout: 0.0
+  use_rope: true
+  use_qk_norm: true
+  activation: "relu_squared"
+  expansion_factor: 4
