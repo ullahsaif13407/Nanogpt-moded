@@ -10,16 +10,16 @@ from .rope import RotaryPositionalEmbedding, apply_rope
 
 
 class ReLUSquared(nn.Module):
-    """ReLU² activation: ReLU(x)²"""
+    """ReLU squared activation: ReLU(x) squared."""
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply ReLU² activation.
+        """Apply ReLU squared activation.
 
         Args:
             x: Input tensor
 
         Returns:
-            ReLU²(x) = (max(0, x))²
+            ReLU squared(x) = (max(0, x)) squared
         """
         relu_x = F.relu(x)
         return relu_x * relu_x
@@ -85,12 +85,17 @@ class QKNormAttention(nn.Module):
         self,
         x: torch.Tensor,
         attention_mask: Optional[torch.Tensor] = None,
+        value_embed: Optional[torch.Tensor] = None,
+        ve_gate: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         """Forward pass.
 
         Args:
             x: Input tensor (batch, seq_len, n_embd)
             attention_mask: Optional attention mask (batch, seq_len, seq_len)
+            value_embed: Optional value embedding to mix into V (seq_len, n_embd)
+                         or (vocab_size, n_embd) that has already been gathered
+            ve_gate: Optional gate scalar for value embedding mixing
 
         Returns:
             Output tensor (batch, seq_len, n_embd)
@@ -100,6 +105,10 @@ class QKNormAttention(nn.Module):
         # QKV projection
         qkv = self.c_attn(x)  # (B, T, 3*C)
         q, k, v = qkv.split(self.n_embd, dim=-1)
+
+        # Mix in value embeddings if provided
+        if value_embed is not None and ve_gate is not None:
+            v = v + ve_gate * value_embed
 
         # Reshape to (B, T, n_head, head_dim)
         q = q.view(B, T, self.n_head, self.head_dim)
@@ -164,7 +173,7 @@ class QKNormAttention(nn.Module):
 
 
 class MLP(nn.Module):
-    """MLP with ReLU² activation.
+    """MLP with ReLU squared activation.
 
     Args:
         n_embd: Embedding dimension
@@ -255,20 +264,48 @@ class TransformerBlock(nn.Module):
         self,
         x: torch.Tensor,
         attention_mask: Optional[torch.Tensor] = None,
+        value_embed: Optional[torch.Tensor] = None,
+        ve_gate: Optional[torch.Tensor] = None,
+        resid_lambda: float = 1.0,
+        x0: Optional[torch.Tensor] = None,
+        x0_lambda: float = 0.0,
+        sa_lambda_qkv: float = 1.0,
+        sa_lambda_out: float = 1.0,
+        bigram_lambda: float = 0.0,
     ) -> torch.Tensor:
-        """Forward pass with pre-norm and residual connections.
+        """Forward pass with pre-norm, residual connections, and optional modulations.
 
         Args:
             x: Input tensor (batch, seq_len, n_embd)
             attention_mask: Optional attention mask
+            value_embed: Optional value embedding for V mixing
+            ve_gate: Optional gate for value embedding
+            resid_lambda: Per-layer residual scaling factor
+            x0: Initial normalized embedding for skip connections
+            x0_lambda: Scaling factor for x0 skip connection
+            sa_lambda_qkv: Scaling factor for attention QKV
+            sa_lambda_out: Scaling factor for attention output
+            bigram_lambda: Scaling factor for bigram-like residual
 
         Returns:
             Output tensor (batch, seq_len, n_embd)
         """
         # Attention with pre-norm and residual
-        x = x + self.attn(self.ln_1(x), attention_mask)
+        ln_x = self.ln_1(x)
+        attn_out = self.attn(
+            ln_x * sa_lambda_qkv,
+            attention_mask,
+            value_embed=value_embed,
+            ve_gate=ve_gate,
+        )
+        attn_out = attn_out * sa_lambda_out
+        x = resid_lambda * x + attn_out
+
+        # Add x0 skip connection if provided
+        if x0 is not None and x0_lambda != 0.0:
+            x = x + x0_lambda * x0
 
         # MLP with pre-norm and residual
-        x = x + self.mlp(self.ln_2(x))
+        x = resid_lambda * x + self.mlp(self.ln_2(x))
 
         return x
