@@ -302,7 +302,7 @@ class TransformerBlock(nn.Module):
         x = resid_lambda * x + attn_out
 
         # Add x0 skip connection if provided
-        if x0 is not None and x0_lambda != 0.0:
+        if x0 is not None:
             x = x + x0_lambda * x0
 
         # MLP with pre-norm and residual

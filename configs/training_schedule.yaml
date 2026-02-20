@@ -1,55 +1,52 @@
 # Multi-Stage Training Schedule Configuration
-# Updated for P0 staged LR schedule overhaul (1530-step speedrun)
+# P2: Real batch/seq scheduling, MTP weights, sliding windows, YaRN rescaling
 
 training:
-  # Global settings
   total_steps: 1530
   gradient_accumulation_steps: 1
   eval_interval: 100
   save_interval: 500
   log_interval: 10
-
-  # Mixed precision
-  mixed_precision: "bf16"  # bf16, fp16, or none
-
-  # Compilation
+  mixed_precision: "bf16"
   compile_model: true
 
-  # Staged LR schedule
-  # Each stage has its own LR multiplier applied on top of the base curve.
-  # The base curve is: linear warmup -> cosine decay -> linear cooldown.
   stages:
     - name: "stage_1"
       start_step: 0
       end_step: 497
-      lr_mul: 1.0
       batch_size: 8
-      micro_batch_size: 2048
-      seq_len: 1024
-
+      seq_len: 896
+      lr_mul: 1.0
+      ws_short: 1
+      ws_long: 3
+      mtp_weights: [1.0, 0.5, 0.25]
     - name: "stage_2"
       start_step: 497
       end_step: 994
-      lr_mul: 1.52
       batch_size: 16
-      micro_batch_size: 2048
-      seq_len: 1024
-
+      seq_len: 2048
+      lr_mul: 1.52
+      ws_short: 3
+      ws_long: 7
+      mtp_weights: [1.0, 0.5]
     - name: "stage_3"
       start_step: 994
       end_step: 1490
-      lr_mul: 1.73
       batch_size: 24
-      micro_batch_size: 2048
-      seq_len: 1024
-
+      seq_len: 2048
+      lr_mul: 1.73
+      ws_short: 5
+      ws_long: 11
+      mtp_weights: [1.0]
     - name: "extension"
       start_step: 1490
       end_step: 1530
-      lr_mul: 1.0
       batch_size: 24
-      micro_batch_size: 2048
-      seq_len: 1024
+      seq_len: 2048
+      lr_mul: 1.0
+      ws_short: 6
+      ws_long: 13
+      mtp_weights: [1.0]
 
 # Data settings
 # Data is downloaded from modded-nanogpt: https://github.com/KellerJordan/modded-nanogpt
