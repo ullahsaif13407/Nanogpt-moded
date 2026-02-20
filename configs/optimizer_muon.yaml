@@ -1,4 +1,5 @@
-# Basic Muon Optimizer Configuration
+# Muon Optimizer Configuration
+# Updated for P0 staged LR schedule overhaul
 
 optimizer:
   type: "muon"
@@ -8,8 +9,17 @@ optimizer:
   ortho_method: "newton_schulz"
   ortho_iterations: 5
 
-  # Learning rate schedule
-  warmup_steps: 100
-  max_steps: 4050
+  # Staged LR schedule (see get_staged_scheduler in schedulers.py)
+  scheduler: "staged"               # "staged" | "cosine" (legacy)
+  warmup_steps: 75                  # ~5% of 1530 total steps
+  cooldown_frac: 0.55               # last 55% of steps are linear cooldown
+
+  # Momentum schedule
+  momentum_warmup_steps: 300        # ramp momentum from low to high
+  momentum_range: [0.85, 0.95]      # (low, high)
+  momentum_cooldown_steps: 50       # decrease momentum at end of training
+
+  # Legacy fields (kept for backward compat with get_lr_scheduler)
+  max_steps: 1530
   lr_schedule: "cosine"
   min_lr_ratio: 0.1
