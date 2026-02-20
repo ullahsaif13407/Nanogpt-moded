@@ -8,6 +8,20 @@ from typing import Optional
 
 from .rope import RotaryPositionalEmbedding, apply_rope
 
+# Fused kernel availability (lazy import to avoid circular deps)
+_fused_linear_relu_sq = None
+
+def _get_fused_linear_relu_sq():
+    """Lazily import fused kernel to avoid circular imports."""
+    global _fused_linear_relu_sq
+    if _fused_linear_relu_sq is None:
+        try:
+            from ..kernels.fused_ops import fused_linear_relu_sq
+            _fused_linear_relu_sq = fused_linear_relu_sq
+        except ImportError:
+            _fused_linear_relu_sq = False  # sentinel: tried and failed
+    return _fused_linear_relu_sq if _fused_linear_relu_sq is not False else None
+
 
 class ReLUSquared(nn.Module):
     """ReLU squared activation: ReLU(x) squared."""
@@ -175,11 +189,19 @@ class QKNormAttention(nn.Module):
 class MLP(nn.Module):
     """MLP with ReLU squared activation.
 
+    When ``use_fused=True`` and the fused Triton kernel is available, the
+    forward pass executes ``relu(x @ w_fc^T)^2 @ w_proj^T`` as a single
+    fused operation (skipping the separate activation and intermediate
+    allocation).  The fused path requires ``bias=False`` on both linears;
+    if biases are present or the kernel is unavailable the module
+    transparently falls back to the standard sequential path.
+
     Args:
         n_embd: Embedding dimension
         expansion_factor: Hidden layer expansion factor (default: 4)
         bias: Whether to use bias
         dropout: Dropout probability
+        use_fused: Whether to use fused Triton kernel when available
     """
 
     def __init__(
@@ -188,6 +210,7 @@ class MLP(nn.Module):
         expansion_factor: int = 4,
         bias: bool = False,
         dropout: float = 0.0,
+        use_fused: bool = False,
     ):
         super().__init__()
         hidden_dim = expansion_factor * n_embd
@@ -196,6 +219,7 @@ class MLP(nn.Module):
         self.activation = ReLUSquared()
         self.c_proj = nn.Linear(hidden_dim, n_embd, bias=bias)
         self.dropout = nn.Dropout(dropout)
+        self.use_fused = use_fused
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass.
@@ -206,6 +230,16 @@ class MLP(nn.Module):
         Returns:
             Output tensor (batch, seq_len, n_embd)
         """
+        # Attempt fused path: Linear -> ReLU^2 -> Linear in one shot.
+        # Requirements: use_fused=True, no bias on either linear, kernel importable.
+        if self.use_fused and self.c_fc.bias is None and self.c_proj.bias is None:
+            fn = _get_fused_linear_relu_sq()
+            if fn is not None:
+                x = fn(x, self.c_fc.weight, self.c_proj.weight)
+                x = self.dropout(x)
+                return x
+
+        # Standard sequential path
         x = self.c_fc(x)
         x = self.activation(x)
         x = self.c_proj(x)
@@ -224,6 +258,7 @@ class TransformerBlock(nn.Module):
         dropout: Dropout probability
         use_rope: Whether to use RoPE
         max_seq_len: Maximum sequence length
+        use_fused_mlp: Whether to use fused Triton kernel in the MLP
     """
 
     def __init__(
@@ -235,6 +270,7 @@ class TransformerBlock(nn.Module):
         dropout: float = 0.0,
         use_rope: bool = True,
         max_seq_len: int = 2048,
+        use_fused_mlp: bool = False,
     ):
         super().__init__()
 
@@ -258,6 +294,7 @@ class TransformerBlock(nn.Module):
             expansion_factor=expansion_factor,
             bias=bias,
             dropout=dropout,
+            use_fused=use_fused_mlp,
         )
 
     def forward(
