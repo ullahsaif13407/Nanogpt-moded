@@ -624,13 +624,13 @@ class Trainer:
 
         # Optimizer step (with interleaved Adam for NorMuonAdam)
         if self._is_normuon_adam:
+            # NorMuonAdam is not a torch.optim.Optimizer subclass, so we
+            # call step() directly. GradScaler is not compatible here but
+            # bf16 training uses GradScaler(enabled=False) anyway.
             do_adam = (self.step % 2 == 1)  # Adam on odd steps
-            if self.use_amp:
-                self.scaler.unscale_(self.optimizer)
-                self.optimizer.step(do_adam=do_adam)
+            self.optimizer.step(do_adam=do_adam)
+            if self.scaler is not None:
                 self.scaler.update()
-            else:
-                self.optimizer.step(do_adam=do_adam)
         else:
             if self.use_amp:
                 self.scaler.step(self.optimizer)

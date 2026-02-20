@@ -36,8 +36,8 @@ ENV/
 .ipynb_checkpoints/
 *.ipynb
 
-# Data
-data/
+# Data (root-level dataset directory only, not nanogpt_speedrun/data/)
+/data/
 *.npy
 *.bin
 
